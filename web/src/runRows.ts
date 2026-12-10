@@ -52,7 +52,7 @@ export function subagentListState(answer: unknown): SubagentListState {
   }
   const raw: unknown = Reflect.get(answer, "runs");
   if (!Array.isArray(raw)) return { kind: "unknown", reason: "This machine answered without a run list." };
-  const rows: SubagentRunRow[] = raw.filter(isRunRow).map((row) => ({ ...row, control: runControlOf(Reflect.get(row, "control")) }));
+  const rows: SubagentRunRow[] = raw.map(lostIsInterrupted).filter(isRunRow).map((row) => ({ ...row, control: runControlOf(Reflect.get(row, "control")) }));
   if (rows.length === 0) return { kind: "empty" };
   return { kind: "rows", rows, running: rows.filter((row) => row.status === "running").length };
 }
@@ -145,6 +145,11 @@ export function formatElapsed(milliseconds: number): string {
 /** A value this plugin does not know (a newer server half) is not known. */
 function runControlOf(value: unknown): RunControl {
   return value === "async" || value === "foreground" ? value : "unknown";
+}
+
+/** A server older than this page says "lost" for what it now calls interrupted. */
+function lostIsInterrupted(value: unknown): unknown {
+  return typeof value === "object" && value !== null && Reflect.get(value, "status") === "lost" ? { ...value, status: "interrupted" } : value;
 }
 
 function isRunRow(value: unknown): value is Omit<SubagentRunRow, "control"> {

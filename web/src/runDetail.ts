@@ -192,7 +192,7 @@ const OUTCOME_LINES: Readonly<Record<OutcomeKind, (row: SubagentRunRow, error: s
   "stopped-here": () => ({ text: "Stopped from this page.", tone: "neutral" }),
   stopped: () => ({ text: "Stopped.", tone: "neutral" }),
   interrupted: (row, _error, now) => ({
-    text: `${runPresentation(row, now).detail}.${row.lastActivity === undefined ? "" : ` Its last step: ${row.lastActivity}`}`,
+    text: `${runPresentation(row, now).detail.replace(/\.$/u, "")}.${row.lastActivity === undefined ? "" : ` Its last step: ${row.lastActivity}`}`,
     tone: "problem",
   }),
   unknown: () => ({ text: "This machine has no outcome for it.", tone: "neutral" }),

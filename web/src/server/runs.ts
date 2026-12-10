@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -596,7 +597,9 @@ async function describeRun(runsDir: string, runId: string, artifacts: Map<string
     if (dirStats === undefined && artifact === undefined) return undefined;
     startedAt = (dirStats?.birthtime ?? new Date(now)).toISOString();
   }
-  const status = outcome?.status ?? asyncVerdict?.status ?? runStatus(artifact, lastWriteMs, Date.parse(startedAt), now, parentActive);
+  // The parent was told "failed" when the runtime settled a run whose runner died; the run's own status file says it was interrupted.
+  const notifiedStatus = outcome?.status === "failed" && asyncVerdict?.status === "interrupted" ? "interrupted" : outcome?.status;
+  const status = notifiedStatus ?? artifactVerdict(artifact) ?? asyncVerdict?.status ?? runStatus(artifact, lastWriteMs, Date.parse(startedAt), now, parentActive);
   const agent = artifact?.agent ?? identity?.agent ?? running?.agent ?? "subagent";
   // What the row says this run was: its own description when the tool kept one,
   // otherwise the first line of what it returned.
@@ -714,6 +717,8 @@ export function runStateRoot(env: NodeJS.ProcessEnv = process.env, home: () => s
 interface AsyncRunState {
   readonly state: string;
   readonly pid?: number;
+  /** Epoch ms the run started; its runner process is no younger than that. */
+  readonly startedAt?: number;
   readonly bootId?: string;
   readonly endReason?: string;
   readonly error?: string;
@@ -746,13 +751,18 @@ function pidAlive(pid: number): boolean {
  * after ten silent minutes. A run the runtime settled says how; one it settled because its runner died
  * says interrupted. Undefined when the file says nothing this page can use (no file, queued, paused).
  */
-export function asyncStateVerdict(state: AsyncRunState, bootId: string | undefined, alive: (pid: number) => boolean): { status: SubagentRunInfo["status"]; error?: string } | undefined {
+export function asyncStateVerdict(state: AsyncRunState, bootId: string | undefined, alive: (pid: number) => boolean, processStartedAt?: number): { status: SubagentRunInfo["status"]; error?: string } | undefined {
   const error = state.error === undefined ? {} : { error: state.error.split("\n", 1)[0] ?? state.error };
   switch (state.state) {
     case "running":
       if (state.pid === undefined) return undefined;
       if (state.bootId !== undefined && bootId !== undefined && state.bootId !== bootId) return { status: "interrupted", error: "Interrupted: the machine restarted" };
-      return alive(state.pid) ? { status: "running" } : { status: "interrupted", error: `Interrupted: its runner process (pid ${String(state.pid)}) is gone` };
+      if (!alive(state.pid)) return { status: "interrupted", error: `Interrupted: its runner process (pid ${String(state.pid)}) is gone` };
+      // A live pid that started well after the run is another process that inherited the number (pid reuse, or a reboot where there is no boot id).
+      if (processStartedAt !== undefined && state.startedAt !== undefined && processStartedAt > state.startedAt + PID_REUSE_TOLERANCE_MS) {
+        return { status: "interrupted", error: `Interrupted: its runner process (pid ${String(state.pid)}) is gone` };
+      }
+      return { status: "running" };
     case "complete":
       return { status: "done" };
     case "failed":
@@ -779,16 +789,48 @@ async function asyncRunVerdict(toolRunId: string | undefined): Promise<{ status:
   const state = Reflect.get(parsed, "state");
   if (typeof state !== "string") return undefined;
   const pid = Reflect.get(parsed, "pid");
+  const startedAt = Reflect.get(parsed, "startedAt");
   const bootId = Reflect.get(parsed, "bootId");
   const endReason = Reflect.get(parsed, "endReason");
   const error = Reflect.get(parsed, "error");
+  const processStartedAt = state === "running" && typeof pid === "number" ? await processStartedAtMs(pid) : undefined;
   return asyncStateVerdict({
     state,
     ...(typeof pid === "number" ? { pid } : {}),
+    ...(typeof startedAt === "number" ? { startedAt } : {}),
     ...(typeof bootId === "string" ? { bootId } : {}),
     ...(typeof endReason === "string" ? { endReason } : {}),
     ...(typeof error === "string" ? { error } : {}),
-  }, currentBootId(), pidAlive);
+  }, currentBootId(), pidAlive, processStartedAt);
+}
+
+/** Tolerance between a run's recorded start and its runner's process start (clocks, `ps` second resolution). */
+const PID_REUSE_TOLERANCE_MS = 60_000;
+
+/** When a live pid's process started (epoch ms), from `ps -o etime=`; undefined where `ps` cannot answer (Windows). */
+function processStartedAtMs(pid: number): Promise<number | undefined> {
+  if (process.platform === "win32") return Promise.resolve(undefined);
+  return new Promise((done) => {
+    execFile("ps", ["-p", String(pid), "-o", "etime="], { timeout: 5000 }, (error, stdout) => {
+      const elapsed = error === null ? parseEtimeMs(stdout.trim()) : undefined;
+      done(elapsed === undefined ? undefined : Date.now() - elapsed);
+    });
+  });
+}
+
+/** `[[dd-]hh:]mm:ss` as printed by `ps -o etime=`, in milliseconds. */
+export function parseEtimeMs(value: string): number | undefined {
+  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/u.exec(value);
+  if (match === null) return undefined;
+  const [, days, hours, minutes, seconds] = match;
+  return (((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000;
+}
+
+/** The verdict a run's own artifact gives once it has ended: its exit code, or its report. */
+function artifactVerdict(artifact: RunArtifact | undefined): SubagentRunInfo["status"] | undefined {
+  if (artifact?.exitCode !== undefined) return artifact.exitCode === 0 ? "done" : "failed";
+  if (artifact?.reported === true) return "done";
+  return undefined;
 }
 
 /**

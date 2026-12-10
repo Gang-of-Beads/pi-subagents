@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { asyncStateVerdict, listSubagentRuns, parseSubagentSessionName, readSubagentRunOutput, runStateRoot } from "./runs.js";
+import { asyncStateVerdict, listSubagentRuns, parseEtimeMs, parseSubagentSessionName, readSubagentRunOutput, runStateRoot } from "./runs.js";
 
 // The real layout: the run directory is named after the transcript *file*,
 // timestamp prefix and all. The first version of this fixture used a bare id
@@ -748,6 +748,13 @@ describe("an async run's own status file", () => {
     expect(asyncStateVerdict({ state: "running", pid: 5151, bootId: "b1" }, "b1", alive)).toMatchObject({ status: "interrupted" });
     expect(asyncStateVerdict({ state: "running", pid: 4242, bootId: "b0" }, "b1", alive)).toEqual({ status: "interrupted", error: "Interrupted: the machine restarted" });
     expect(asyncStateVerdict({ state: "running" }, "b1", alive)).toBeUndefined();
+  });
+  it("calls a live pid that started well after the run another process", () => {
+    expect(asyncStateVerdict({ state: "running", pid: 4242, startedAt: 1_000_000 }, undefined, alive, 1_000_000 + 3_600_000)).toMatchObject({ status: "interrupted" });
+    expect(asyncStateVerdict({ state: "running", pid: 4242, startedAt: 1_000_000 }, undefined, alive, 1_000_500)).toEqual({ status: "running" });
+    expect(parseEtimeMs("2-03:04:05")).toBe(((2 * 24 + 3) * 3600 + 4 * 60 + 5) * 1000);
+    expect(parseEtimeMs("04:05")).toBe(245_000);
+    expect(parseEtimeMs("garbage")).toBeUndefined();
   });
   it("keeps the runtime's settled verdict, naming a runner that died as interrupted", () => {
     expect(asyncStateVerdict({ state: "complete" }, "b1", alive)).toEqual({ status: "done" });
