@@ -177,12 +177,12 @@ export function firstPartWords(read: TextRead): string | undefined {
   return read.truncated ? `Showing the first ${byteSize(new TextEncoder().encode(read.text).length)} of ${byteSize(read.totalBytes)}.` : undefined;
 }
 
-type OutcomeKind = "none" | "failed" | "stopped-here" | "stopped" | "lost" | "unknown";
+type OutcomeKind = "none" | "failed" | "stopped-here" | "stopped" | "interrupted" | "unknown";
 
 /** Which outcome line an opened finished row carries; Done and Working carry none. */
 function outcomeKind(status: SubagentRunRow["status"], stoppedHere: boolean): OutcomeKind {
   if (status === "stopped") return stoppedHere ? "stopped-here" : "stopped";
-  if (status === "failed" || status === "lost" || status === "unknown") return status;
+  if (status === "failed" || status === "interrupted" || status === "unknown") return status;
   return "none";
 }
 
@@ -191,7 +191,7 @@ const OUTCOME_LINES: Readonly<Record<OutcomeKind, (row: SubagentRunRow, error: s
   failed: (_row, error) => ({ text: error ?? "It failed without saying why.", tone: "problem" }),
   "stopped-here": () => ({ text: "Stopped from this page.", tone: "neutral" }),
   stopped: () => ({ text: "Stopped.", tone: "neutral" }),
-  lost: (row, _error, now) => ({
+  interrupted: (row, _error, now) => ({
     text: `${runPresentation(row, now).detail}.${row.lastActivity === undefined ? "" : ` Its last step: ${row.lastActivity}`}`,
     tone: "problem",
   }),

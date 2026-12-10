@@ -42,7 +42,7 @@ describe("one run's presentation", () => {
     expect(runPresentation({ ...row, status: "done" })).toMatchObject({ label: "Done", tone: "settled" });
     expect(runPresentation({ ...row, status: "failed" })).toMatchObject({ label: "Failed", tone: "problem" });
     expect(runPresentation({ ...row, status: "stopped" })).toMatchObject({ label: "Stopped", tone: "settled" });
-    expect(runPresentation({ ...row, status: "lost" })).toMatchObject({ label: "Lost", tone: "problem" });
+    expect(runPresentation({ ...row, status: "interrupted" })).toMatchObject({ label: "Interrupted", tone: "problem" });
     expect(runPresentation({ ...row, status: "unknown" })).toMatchObject({ label: "Unknown", tone: "unknown" });
   });
 
@@ -51,7 +51,7 @@ describe("one run's presentation", () => {
   });
 
   it("does not dress a silent run as a failure", () => {
-    expect(runPresentation({ ...row, status: "lost" }).detail).toContain("went silent without an outcome");
+    expect(runPresentation({ ...row, status: "interrupted" }).detail).toContain("Stopped without a result");
   });
 });
 

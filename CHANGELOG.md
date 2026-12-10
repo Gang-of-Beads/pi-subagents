@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Run state now lives in `~/.pi/agent/subagent-runs/` (or `PI_SUBAGENTS_TEMP_ROOT`) instead of the system temp directory, which many systems empty at boot, so async runs are still found after a restart. Runs recorded in the old location before this release are not listed.
+- A run whose runner process died (a PI WEB daemon restart, a crash, a reboot) is settled as failed with `endReason: "interrupted"`, and PI WEB's Subagents page and its background-work count show it as Interrupted at once, from the recorded runner pid and boot id, instead of Working for up to ten minutes (thirty while the parent session was active). Lost is renamed Interrupted.
+
 ## [0.91.2] - 2026-11-24
 
 ### Fixed

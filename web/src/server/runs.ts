@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 
 /**
  * One subagent-tool run belonging to a parent session.
@@ -11,14 +13,17 @@ import { basename, dirname, join } from "node:path";
 export interface SubagentRunInfo {
   readonly runId: string;
   readonly agent: string;
-  /** "lost": started, wrote, went silent without an outcome. Not "failed", which reported one. */
-  readonly status: "running" | "done" | "failed" | "stopped" | "lost" | "unknown";
+  /**
+   * "interrupted": stopped without a result because its runner (or the machine, or the parent's reply)
+   * stopped first. Not "failed", which reported one.
+   */
+  readonly status: "running" | "done" | "failed" | "stopped" | "interrupted" | "unknown";
   /** What a failed run reported as its error, first line only. */
   readonly error?: string;
   /** Wall-clock milliseconds: reported when finished, elapsed while running. */
   readonly elapsedMs: number;
   readonly startedAt: string;
-  /** The child's most recent step, so "running" can say what it is running (and "lost" what it did last). */
+  /** The child's most recent step, so "running" can say what it is running (and "interrupted" what it did last). */
   readonly lastActivity?: string;
   /** When the child wrote that step (ISO), so the row can say how long ago. */
   readonly lastActivityAt?: string;
@@ -566,6 +571,7 @@ async function describeRun(runsDir: string, runId: string, artifacts: Map<string
   const artifact = artifacts.get(linkedRunId ?? runId) ?? artifacts.get(runId);
   const artifactRunId = linkedRunId !== undefined && artifacts.has(linkedRunId) ? linkedRunId : runId;
   const outcome = notifiedOutcomeOf(notified, linkedRunId ?? runId);
+  const asyncVerdict = await asyncRunVerdict(linkedRunId ?? (running === undefined ? undefined : runId));
   let startedAt = artifact?.timestamp;
   let lastWriteMs: number | undefined;
   if (transcript !== undefined) {
@@ -590,19 +596,19 @@ async function describeRun(runsDir: string, runId: string, artifacts: Map<string
     if (dirStats === undefined && artifact === undefined) return undefined;
     startedAt = (dirStats?.birthtime ?? new Date(now)).toISOString();
   }
-  const status = outcome?.status ?? runStatus(artifact, lastWriteMs, Date.parse(startedAt), now, parentActive);
+  const status = outcome?.status ?? asyncVerdict?.status ?? runStatus(artifact, lastWriteMs, Date.parse(startedAt), now, parentActive);
   const agent = artifact?.agent ?? identity?.agent ?? running?.agent ?? "subagent";
   // What the row says this run was: its own description when the tool kept one,
   // otherwise the first line of what it returned.
   const label = artifact?.task ?? artifact?.outputSummary;
   const elapsedMs = artifact?.durationMs ?? outcome?.durationMs ?? Math.max(0, (lastWriteMs ?? now) - Date.parse(startedAt));
-  const error = status === "failed" ? artifact?.error : undefined;
+  const error = status === "failed" || status === "interrupted" ? artifact?.error ?? asyncVerdict?.error : undefined;
   // A run reached through its live artifact is already named by the tool's id.
   const toolRunId = linkedRunId ?? (running === undefined ? undefined : runId);
   const toolLiveArtifact = toolRunId === undefined ? undefined : runningByRunId.get(toolRunId);
   const liveArtifact = toolLiveArtifact ?? running;
   const stepPath = liveArtifact?.transcriptPath ?? transcript;
-  const step = (status === "running" || status === "lost") && stepPath !== undefined ? await latestStep(stepPath, status === "running") : undefined;
+  const step = (status === "running" || status === "interrupted") && stepPath !== undefined ? await latestStep(stepPath, status === "running") : undefined;
   const control = status === "running" ? await runControl(toolLiveArtifact) : undefined;
   const artifactPrefix = artifact?.prefix ?? (liveArtifact === undefined ? undefined : liveArtifact.transcriptPath.slice(0, -TRANSCRIPT_SUFFIX.length));
   return {
@@ -669,21 +675,120 @@ function runStatus(artifact: RunArtifact | undefined, lastWriteMs: number | unde
   // A just-spawned child has written nothing yet, so only the parent can say -
   // and only while the child is young enough for that to be the explanation.
   // Past the grace period the silence is the answer: it died before writing,
-  // which is what `lost` already means everywhere else in this module.
+  // which is what `interrupted` already means everywhere else in this module.
   if (lastWriteMs === undefined) {
     // Nobody is streaming to vouch for the child. While a launch could still
     // explain the silence the honest answer is nobody knows; past the grace
     // the silence is the answer, the same as an active parent's branch — a
     // run that wrote nothing and is too old for a launch died before writing.
-    if (!parentActive) return silentSinceLaunch(startedAtMs, now) ? "lost" : "unknown";
-    return silentSinceLaunch(startedAtMs, now) ? "lost" : "running";
+    if (!parentActive) return silentSinceLaunch(startedAtMs, now) ? "interrupted" : "unknown";
+    return silentSinceLaunch(startedAtMs, now) ? "interrupted" : "running";
   }
   const quietMs = now - lastWriteMs;
   if (quietMs < RUNNING_STALE_AFTER_MS) return "running";
   // An active parent widens the window rather than overriding it: treating it
   // as proof of life resurrected runs that had been dead for hours.
   if (parentActive && quietMs < PARENT_ACTIVE_STALE_AFTER_MS) return "running";
-  return "lost";
+  return "interrupted";
+}
+
+/**
+ * Where pi-subagents keeps run state: `PI_SUBAGENTS_TEMP_ROOT`, else `subagent-runs` in pi's agent
+ * directory (the runtime's `defaultRunStateRoot`). The runtime and this page run in different processes
+ * of the same machine and resolve it the same way.
+ */
+export function runStateRoot(env: NodeJS.ProcessEnv = process.env, home: () => string = homedir): string {
+  const configured = env["PI_SUBAGENTS_TEMP_ROOT"]?.trim();
+  if (configured !== undefined && configured !== "") return resolve(configured);
+  const agentDirSetting = env["PI_CODING_AGENT_DIR"];
+  const homeDir = env["HOME"] || env["USERPROFILE"] || home();
+  const agentDir = agentDirSetting === "~"
+    ? homeDir
+    : agentDirSetting?.startsWith("~/") === true || agentDirSetting?.startsWith("~\\") === true
+      ? join(homeDir, agentDirSetting.slice(2))
+      : agentDirSetting || join(homeDir, ".pi", "agent");
+  return join(agentDir, "subagent-runs");
+}
+
+/** What an async run's own status file says, as far as this page needs it. */
+interface AsyncRunState {
+  readonly state: string;
+  readonly pid?: number;
+  readonly bootId?: string;
+  readonly endReason?: string;
+  readonly error?: string;
+}
+
+let cachedBootId: string | null | undefined;
+function currentBootId(): string | undefined {
+  if (cachedBootId === undefined) {
+    try {
+      cachedBootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || null;
+    } catch {
+      cachedBootId = null;
+    }
+  }
+  return cachedBootId ?? undefined;
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * A status file's verdict on a run (owner, 2026-12-10): a run the runtime still calls running is running
+ * only while its runner process lives on this boot; otherwise it was interrupted, at once, instead of
+ * after ten silent minutes. A run the runtime settled says how; one it settled because its runner died
+ * says interrupted. Undefined when the file says nothing this page can use (no file, queued, paused).
+ */
+export function asyncStateVerdict(state: AsyncRunState, bootId: string | undefined, alive: (pid: number) => boolean): { status: SubagentRunInfo["status"]; error?: string } | undefined {
+  const error = state.error === undefined ? {} : { error: state.error.split("\n", 1)[0] ?? state.error };
+  switch (state.state) {
+    case "running":
+      if (state.pid === undefined) return undefined;
+      if (state.bootId !== undefined && bootId !== undefined && state.bootId !== bootId) return { status: "interrupted", error: "Interrupted: the machine restarted" };
+      return alive(state.pid) ? { status: "running" } : { status: "interrupted", error: `Interrupted: its runner process (pid ${String(state.pid)}) is gone` };
+    case "complete":
+      return { status: "done" };
+    case "failed":
+    case "partial":
+    case "rejected":
+      return { status: state.endReason === "interrupted" ? "interrupted" : "failed", ...error };
+    case "stopped":
+      return { status: "stopped" };
+    default:
+      return undefined;
+  }
+}
+
+/** The status file's verdict on the run the tool knows by `toolRunId`, if it has one. */
+async function asyncRunVerdict(toolRunId: string | undefined): Promise<{ status: SubagentRunInfo["status"]; error?: string } | undefined> {
+  if (toolRunId === undefined || !/^[A-Za-z0-9_-]+$/u.test(toolRunId)) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(join(runStateRoot(), "async-subagent-runs", toolRunId, "status.json"), "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const state = Reflect.get(parsed, "state");
+  if (typeof state !== "string") return undefined;
+  const pid = Reflect.get(parsed, "pid");
+  const bootId = Reflect.get(parsed, "bootId");
+  const endReason = Reflect.get(parsed, "endReason");
+  const error = Reflect.get(parsed, "error");
+  return asyncStateVerdict({
+    state,
+    ...(typeof pid === "number" ? { pid } : {}),
+    ...(typeof bootId === "string" ? { bootId } : {}),
+    ...(typeof endReason === "string" ? { endReason } : {}),
+    ...(typeof error === "string" ? { error } : {}),
+  }, currentBootId(), pidAlive);
 }
 
 /**

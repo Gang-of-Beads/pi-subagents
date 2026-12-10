@@ -202,10 +202,10 @@ In TUI mode the command only points at the interactive `/subagents` inspector.
 
 ## Async run artifacts
 
-Async runs write machine-readable lifecycle artifacts for observability and workflow gates:
+Async runs write machine-readable lifecycle artifacts for observability and workflow gates, under the run state root: `PI_SUBAGENTS_TEMP_ROOT` when set, otherwise `subagent-runs/` in the agent directory (`~/.pi/agent/subagent-runs/`). The root used to be the system temp directory, which many systems empty at boot; runs recorded there before the change are not listed.
 
 ```text
-<tmpdir>/pi-subagents-<scope>/async-subagent-runs/<id>/
+~/.pi/agent/subagent-runs/async-subagent-runs/<id>/
   status.json
   events.jsonl
   output-<n>.log
@@ -213,6 +213,7 @@ Async runs write machine-readable lifecycle artifacts for observability and work
 ```
 
 - `status.json` powers the widget and `subagent({ action: "status" })` output.
+- A run whose runner process died (a PI WEB daemon restart, a crash, a reboot) is settled by stale-run reconciliation as `state: "failed"` with `endReason: "interrupted"`; PI WEB's Subagents page shows it as Interrupted at once, from the recorded runner pid and boot id.
 - `events.jsonl` contains wrapper events plus child Pi JSON events annotated with run and step metadata, including correlated `subagent.steer.requested`, `scheduled`, `routed`, `queued`, `delivered`, `failed`, and `recovered` events plus failure/partial/recovery notices.
 - `output-<n>.log` is a live human-readable tail.
 

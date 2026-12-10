@@ -13,7 +13,7 @@ import type { PluginListModel, PluginListRow, PluginRowExpansion } from "@gang-o
 export interface SubagentRunRow {
   runId: string;
   agent: string;
-  status: "running" | "done" | "failed" | "stopped" | "lost" | "unknown";
+  status: "running" | "done" | "failed" | "stopped" | "interrupted" | "unknown";
   /** What a failed run reported as its error. */
   error?: string;
   elapsedMs: number;
@@ -72,8 +72,8 @@ export function runPresentation(row: SubagentRunRow, now = Date.now()): RunPrese
   if (row.status === "stopped") return { label: "Stopped", tone: "settled", detail: elapsed };
   const reason = row.error ?? activity;
   if (row.status === "failed") return { label: "Failed", tone: "problem", detail: `${elapsed}${reason === undefined || reason === "" ? "" : ` · ${reason}`}` };
-  if (row.status === "lost") {
-    return { label: "Lost", tone: "problem", detail: `Wrote for ${elapsed}, then went silent without an outcome` };
+  if (row.status === "interrupted") {
+    return { label: "Interrupted", tone: "problem", detail: row.error ?? `Stopped without a result after ${elapsed}` };
   }
   return { label: "Unknown", tone: "unknown", detail: "Started; this machine has no outcome for it" };
 }
@@ -160,5 +160,5 @@ function isRunRow(value: unknown): value is Omit<SubagentRunRow, "control"> {
     && (toolRunId === undefined || typeof toolRunId === "string")
     && (error === undefined || typeof error === "string")
     && typeof agent === "string"
-    && (status === "running" || status === "done" || status === "failed" || status === "stopped" || status === "lost" || status === "unknown");
+    && (status === "running" || status === "done" || status === "failed" || status === "stopped" || status === "interrupted" || status === "unknown");
 }
