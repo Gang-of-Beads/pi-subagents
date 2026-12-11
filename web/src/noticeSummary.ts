@@ -26,7 +26,7 @@ function readString(payload: unknown, key: string): string | undefined {
 
 /** A finished run's state as the reader should see it: a run whose process died was interrupted, not failed. */
 function runState(run: unknown): string | undefined {
-  return readString(run, "endReason") === "interrupted" ? "interrupted" : readString(run, "status");
+  return readString(run, "endReason") === "interrupted" ? "interrupted" : readString(run, "status") ?? readString(run, "outcome");
 }
 
 function runLine(run: unknown): string | undefined {
@@ -54,7 +54,7 @@ export function noticeSummary(tag: string, payload: unknown): NoticeSummary {
   const lines = runs.map(runLine).filter((line): line is string => line !== undefined);
   const states = new Set(runs.map(runState));
   const [only] = states;
-  const finished = tag === "subagent-notify" && states.size === 1 && only !== undefined ? FINISHED_TITLES[only] : undefined;
+  const finished = tag !== "subagent-notify" ? undefined : states.size === 1 && only !== undefined ? FINISHED_TITLES[only] : runs.length > 1 ? `${String(runs.length)} subagent runs ended` : undefined;
   return {
     title: finished ?? TITLES[tag] ?? "Subagent message",
     detail: lines.length === 0 ? undefined : lines.join("; "),

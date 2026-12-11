@@ -279,6 +279,8 @@ function buildFailedRepair(status: AsyncStatus, asyncDir: string, now: number, r
 	const runnerExit = terminal?.state === "observed" || terminal?.state === "unknown"
 		? terminal.instances?.find((instance) => instance.kind === "runner" && instance.processInstanceId === terminal.runnerProcessInstanceId)
 		: undefined;
+	// A runner seen exiting with its own code failed; one gone without a trace, or stopped by a signal, was interrupted.
+	const interrupted = ownerExited && (runnerExit?.kind !== "runner" || runnerExit.signal != null || runnerExit.exitCode == null);
 	const exitText = runnerExit?.kind === "runner"
 		? `exited with code ${runnerExit.exitCode ?? "none"}${runnerExit.signal ? ` (signal ${runnerExit.signal})` : ""}`
 		: "exited or disappeared";
@@ -312,7 +314,7 @@ function buildFailedRepair(status: AsyncStatus, asyncDir: string, now: number, r
 	const repairedStatus: AsyncStatus = {
 		...status,
 		state: "failed",
-		...(ownerExited ? { endReason: "interrupted" as const } : {}),
+		...(interrupted ? { endReason: "interrupted" as const } : {}),
 		...(status.lifecycleArtifactVersion === 3 && (!status.processTerminal || status.processTerminal.state === "pending") ? {
 			processTerminal: { version: 1 as const, state: "unknown" as const, runId, runnerProcessInstanceId: "observer-unavailable", reason: "stale-repair" as const },
 		} : {}),
@@ -339,7 +341,7 @@ function buildFailedRepair(status: AsyncStatus, asyncDir: string, now: number, r
 			...(status.workflowKey ? { workflowKey: status.workflowKey } : {}),
 			success: false,
 			state: "failed",
-			...(ownerExited ? { endReason: "interrupted" as const } : {}),
+			...(interrupted ? { endReason: "interrupted" as const } : {}),
 			summary: message,
 			results: repairedSteps.map((step) => ({
 				agent: step.agent,
