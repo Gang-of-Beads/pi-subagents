@@ -71,6 +71,8 @@ export interface SubagentNotifyDetails {
 	/** Present when a durable schedule launched the run. */
 	scheduleOrigin?: ScheduleOrigin;
 	watchdogBlockers?: SubagentNotifyWatchdogBlocker[];
+	/** `interrupted` when the run's process died and stale-run reconciliation settled it. */
+	endReason?: "interrupted";
 }
 
 export interface IncrementalChildCompletion {
@@ -875,6 +877,7 @@ export function buildCompletionDetails(result: CompletionNotification): Subagent
 		...(reconciledFromDetachedChild ? { reconciledFromDetachedChild } : {}),
 		...(watchdogBlockers.length ? { watchdogBlockers } : {}),
 		...(session ? { sessionLabel: session.label, sessionValue: session.value } : {}),
+		...(result.endReason === "interrupted" ? { endReason: "interrupted" as const } : {}),
 	};
 }
 

@@ -339,6 +339,7 @@ function buildFailedRepair(status: AsyncStatus, asyncDir: string, now: number, r
 			...(status.workflowKey ? { workflowKey: status.workflowKey } : {}),
 			success: false,
 			state: "failed",
+			...(ownerExited ? { endReason: "interrupted" as const } : {}),
 			summary: message,
 			results: repairedSteps.map((step) => ({
 				agent: step.agent,
