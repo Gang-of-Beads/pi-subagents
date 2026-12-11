@@ -80,6 +80,7 @@ describe("async stale-run reconciliation", () => {
 			const dead = reconcile("wf-dead", workflowStatus("wf-dead"), { kill: () => { throw errno("ESRCH"); } });
 			assert.equal(dead.result.repaired, true);
 			assert.equal(dead.status.state, "failed");
+			assert.equal(dead.status.endReason, "interrupted", "a run whose host died is interrupted, not a failure of its own");
 			assert.equal(dead.status.workflow.stopCause, "owner-exited");
 			assert.equal(dead.status.workflow.scriptDigest, "digest");
 			// When the dead owner last updated it, not the repair time, and the stop cause in the result.

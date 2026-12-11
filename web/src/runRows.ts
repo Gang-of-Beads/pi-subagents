@@ -13,7 +13,7 @@ import type { PluginListModel, PluginListRow, PluginRowExpansion } from "@gang-o
 export interface SubagentRunRow {
   runId: string;
   agent: string;
-  status: "running" | "done" | "failed" | "stopped" | "lost" | "unknown";
+  status: "running" | "done" | "failed" | "stopped" | "interrupted" | "unknown";
   /** What a failed run reported as its error. */
   error?: string;
   elapsedMs: number;
@@ -52,7 +52,7 @@ export function subagentListState(answer: unknown): SubagentListState {
   }
   const raw: unknown = Reflect.get(answer, "runs");
   if (!Array.isArray(raw)) return { kind: "unknown", reason: "This machine answered without a run list." };
-  const rows: SubagentRunRow[] = raw.filter(isRunRow).map((row) => ({ ...row, control: runControlOf(Reflect.get(row, "control")) }));
+  const rows: SubagentRunRow[] = raw.map(lostIsInterrupted).filter(isRunRow).map((row) => ({ ...row, control: runControlOf(Reflect.get(row, "control")) }));
   if (rows.length === 0) return { kind: "empty" };
   return { kind: "rows", rows, running: rows.filter((row) => row.status === "running").length };
 }
@@ -72,8 +72,8 @@ export function runPresentation(row: SubagentRunRow, now = Date.now()): RunPrese
   if (row.status === "stopped") return { label: "Stopped", tone: "settled", detail: elapsed };
   const reason = row.error ?? activity;
   if (row.status === "failed") return { label: "Failed", tone: "problem", detail: `${elapsed}${reason === undefined || reason === "" ? "" : ` · ${reason}`}` };
-  if (row.status === "lost") {
-    return { label: "Lost", tone: "problem", detail: `Wrote for ${elapsed}, then went silent without an outcome` };
+  if (row.status === "interrupted") {
+    return { label: "Interrupted", tone: "problem", detail: row.error ?? `Stopped without a result after ${elapsed}` };
   }
   return { label: "Unknown", tone: "unknown", detail: "Started; this machine has no outcome for it" };
 }
@@ -147,6 +147,11 @@ function runControlOf(value: unknown): RunControl {
   return value === "async" || value === "foreground" ? value : "unknown";
 }
 
+/** A server older than this page says "lost" for what it now calls interrupted. */
+function lostIsInterrupted(value: unknown): unknown {
+  return typeof value === "object" && value !== null && Reflect.get(value, "status") === "lost" ? { ...value, status: "interrupted" } : value;
+}
+
 function isRunRow(value: unknown): value is Omit<SubagentRunRow, "control"> {
   if (typeof value !== "object" || value === null) return false;
   const runId: unknown = Reflect.get(value, "runId");
@@ -160,5 +165,5 @@ function isRunRow(value: unknown): value is Omit<SubagentRunRow, "control"> {
     && (toolRunId === undefined || typeof toolRunId === "string")
     && (error === undefined || typeof error === "string")
     && typeof agent === "string"
-    && (status === "running" || status === "done" || status === "failed" || status === "stopped" || status === "lost" || status === "unknown");
+    && (status === "running" || status === "done" || status === "failed" || status === "stopped" || status === "interrupted" || status === "unknown");
 }

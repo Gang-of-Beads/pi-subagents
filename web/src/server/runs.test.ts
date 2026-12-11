@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { listSubagentRuns, parseSubagentSessionName, readSubagentRunOutput } from "./runs.js";
+import { asyncStateVerdict, listSubagentRuns, parseEtimeMs, parseSubagentSessionName, readSubagentRunOutput, runStateRoot } from "./runs.js";
 
 // The real layout: the run directory is named after the transcript *file*,
 // timestamp prefix and all. The first version of this fixture used a bare id
@@ -176,7 +176,7 @@ describe("listSubagentRuns", () => {
     // With the parent idle there is no tool call in flight to be waiting on, so
     // a child that wrote and then went quiet has stopped.
     const [idleParent] = await listSubagentRuns(dir, PARENT);
-    expect(idleParent).toMatchObject({ status: "lost" });
+    expect(idleParent).toMatchObject({ status: "interrupted" });
 
     // While the parent turn runs the window is wider, because a child spends a
     // long model call writing nothing at all.
@@ -206,7 +206,7 @@ describe("listSubagentRuns", () => {
 
     const [run] = await listSubagentRuns(dir, PARENT);
 
-    expect(run?.status).toBe("lost");
+    expect(run?.status).toBe("interrupted");
   });
 
   // 139 minutes is the shortest quiet time measured on a real dead run.
@@ -218,7 +218,7 @@ describe("listSubagentRuns", () => {
 
     const [run] = await listSubagentRuns(dir, PARENT, Date.now(), { parentActive: true });
 
-    expect(run?.status).toBe("lost");
+    expect(run?.status).toBe("interrupted");
   });
 
   it("reports a child that has just written as running", async () => {
@@ -363,7 +363,7 @@ describe("runs whose directory and artifacts use different ids", () => {
 
     const [run] = await listSubagentRuns(dir, PARENT, Date.now() + silentFor, { parentActive: false });
 
-    expect(run).toMatchObject({ runId: "5d2ddee7-ad67-46e5-82a6-5a89b7e796cb", status: "lost" });
+    expect(run).toMatchObject({ runId: "5d2ddee7-ad67-46e5-82a6-5a89b7e796cb", status: "interrupted" });
   });
 
   // The parent streaming is a fact about the parent. Letting it vouch for a
@@ -386,7 +386,7 @@ describe("runs whose directory and artifacts use different ids", () => {
 
     const [run] = await listSubagentRuns(dir, PARENT, Date.now() + silentFor, { parentActive: true });
 
-    expect(run).toMatchObject({ runId: "5d2ddee7-ad67-46e5-82a6-5a89b7e796cb", status: "lost" });
+    expect(run).toMatchObject({ runId: "5d2ddee7-ad67-46e5-82a6-5a89b7e796cb", status: "interrupted" });
   });
 
   // Being wrong in the other direction is worse than the bug: a child really is
@@ -602,7 +602,7 @@ describe("whose run an artifact belongs to", () => {
 
     const [run] = await listSubagentRuns(dir, PARENT, Date.now(), { parentActive: false });
 
-    expect(run).toMatchObject({ status: "lost" });
+    expect(run).toMatchObject({ status: "interrupted" });
   });
 
   /**
@@ -738,5 +738,60 @@ describe("subagent runs are found where the tool writes them", () => {
 
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ runId: "run-abc", status: "running", lastActivity: "grep" });
+  });
+});
+
+describe("an async run's own status file", () => {
+  const alive = (pid: number) => pid === 4242;
+  it("is running only while its runner lives on this boot", () => {
+    expect(asyncStateVerdict({ state: "running", pid: 4242, bootId: "b1" }, "b1", alive)).toEqual({ status: "running" });
+    expect(asyncStateVerdict({ state: "running", pid: 5151, bootId: "b1" }, "b1", alive)).toMatchObject({ status: "interrupted" });
+    expect(asyncStateVerdict({ state: "running", pid: 4242, bootId: "b0" }, "b1", alive)).toEqual({ status: "interrupted", error: "Interrupted: the machine restarted" });
+    expect(asyncStateVerdict({ state: "running" }, "b1", alive)).toBeUndefined();
+  });
+  it("calls a live pid that started well after the run another process", () => {
+    expect(asyncStateVerdict({ state: "running", pid: 4242, startedAt: 1_000_000 }, undefined, alive, 1_000_000 + 3_600_000)).toMatchObject({ status: "interrupted" });
+    expect(asyncStateVerdict({ state: "running", pid: 4242, startedAt: 1_000_000 }, undefined, alive, 1_000_500)).toEqual({ status: "running" });
+    expect(parseEtimeMs("2-03:04:05")).toBe(((2 * 24 + 3) * 3600 + 4 * 60 + 5) * 1000);
+    expect(parseEtimeMs("04:05")).toBe(245_000);
+    expect(parseEtimeMs("garbage")).toBeUndefined();
+  });
+  it("keeps the runtime's settled verdict, naming a runner that died as interrupted", () => {
+    expect(asyncStateVerdict({ state: "complete" }, "b1", alive)).toEqual({ status: "done" });
+    expect(asyncStateVerdict({ state: "failed", endReason: "interrupted", error: "Interrupted: gone\nmore" }, "b1", alive)).toEqual({ status: "interrupted", error: "Interrupted: gone" });
+    expect(asyncStateVerdict({ state: "failed", error: "boom" }, "b1", alive)).toEqual({ status: "failed", error: "boom" });
+    expect(asyncStateVerdict({ state: "stopped" }, "b1", alive)).toEqual({ status: "stopped" });
+    expect(asyncStateVerdict({ state: "paused" }, "b1", alive)).toBeUndefined();
+  });
+  it("is found where the runtime keeps it", () => {
+    expect(runStateRoot({ PI_SUBAGENTS_TEMP_ROOT: "/srv/runs" }, () => "/h")).toBe("/srv/runs");
+    expect(runStateRoot({ PI_CODING_AGENT_DIR: "~/agent" , HOME: "/h" }, () => "/h")).toBe("/h/agent/subagent-runs");
+    expect(runStateRoot({ HOME: "/h" }, () => "/h")).toBe("/h/.pi/agent/subagent-runs");
+  });
+  it("shows a run Interrupted even after the parent was notified failed", async () => {
+    const stateRoot = await mkdtemp(join(tmpdir(), "pi-web-run-state-"));
+    const previous = process.env["PI_SUBAGENTS_TEMP_ROOT"];
+    process.env["PI_SUBAGENTS_TEMP_ROOT"] = stateRoot;
+    try {
+      const dir = await sessionDir();
+      const childSessionId = "91c34f97-a9a1-4c8c-85b3-2061fe772ae2";
+      const toolRunId = "428284b1-2706-46f8-aa1b-b9efc4766fc7";
+      await writeTranscript(dir, childSessionId, [
+        { type: "session", version: 3 },
+        { type: "session_info", name: `subagent-worker-${toolRunId}-1` },
+      ]);
+      const notice = { type: "custom", customType: "subagent-notify", details: { runs: [{ runId: toolRunId, status: "failed" }] } };
+      await writeFile(join(dir, `${PARENT}.jsonl`), `${JSON.stringify(notice)}\n`, "utf8");
+      const statusDir = join(stateRoot, "async-subagent-runs", toolRunId);
+      await mkdir(statusDir, { recursive: true });
+      await writeFile(join(statusDir, "status.json"), JSON.stringify({ state: "failed", endReason: "interrupted", error: "Interrupted: runner gone\nmore" }), "utf8");
+
+      const [run] = await listSubagentRuns(dir, PARENT);
+
+      expect(run).toMatchObject({ status: "interrupted", error: "Interrupted: runner gone", toolRunId });
+    } finally {
+      if (previous === undefined) delete process.env["PI_SUBAGENTS_TEMP_ROOT"];
+      else process.env["PI_SUBAGENTS_TEMP_ROOT"] = previous;
+    }
   });
 });

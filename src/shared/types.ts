@@ -1969,6 +1969,11 @@ export interface AsyncStatus {
 	revivedFrom?: string;
 	isNested?: boolean;
 	state: "queued" | "running" | "complete" | "failed" | "partial" | "paused" | "stopped" | "rejected";
+	/**
+	 * Why a failed run ended other than by itself: `interrupted` means its runner process (or the machine)
+	 * stopped first, so it never reported a result. Absent for a run that ended normally.
+	 */
+	endReason?: "interrupted";
 	/** Display-only dismissal marker for a reload-orphaned workflow. */
 	displayDismissedAt?: number;
 	error?: string;
@@ -2971,9 +2976,27 @@ export function resolveTempScopeId(options?: {
 const MAX_PARALLEL = 8;
 const MAX_CONCURRENCY = 4;
 const configuredTempRoot = process.env.PI_SUBAGENTS_TEMP_ROOT?.trim();
+
+/**
+ * Where run state lives unless `PI_SUBAGENTS_TEMP_ROOT` says otherwise: `subagent-runs` in pi's agent
+ * directory. It used to be the system temp directory, which many systems empty at boot (Ubuntu's
+ * `tmpfiles.d/tmp.conf` is `D /tmp`), so every run record vanished with a restart and the runs could no
+ * longer be found, listed or told apart from ones still working (owner, 2026-12-10).
+ */
+export function defaultRunStateRoot(env: NodeJS.ProcessEnv = process.env, homedir: () => string = os.homedir): string {
+	const configured = env.PI_CODING_AGENT_DIR;
+	const home = env.HOME || env.USERPROFILE || homedir();
+	const agentDir = configured === "~"
+		? home
+		: configured?.startsWith("~/") || configured?.startsWith("~\\")
+			? path.join(home, configured.slice(2))
+			: configured || path.join(home, ".pi", "agent");
+	return path.join(agentDir, "subagent-runs");
+}
+
 export const TEMP_ROOT_DIR = configuredTempRoot
 	? path.resolve(configuredTempRoot)
-	: path.join(os.tmpdir(), `pi-subagents-${resolveTempScopeId()}`);
+	: defaultRunStateRoot();
 export const RESULTS_DIR = path.join(TEMP_ROOT_DIR, "async-subagent-results");
 export const ASYNC_DIR = path.join(TEMP_ROOT_DIR, "async-subagent-runs");
 export const CHAIN_RUNS_DIR = path.join(TEMP_ROOT_DIR, "chain-runs");

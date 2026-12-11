@@ -32,6 +32,15 @@ describe("the subagent list state", () => {
     const state = subagentListState({ known: true, runs: [{ nonsense: true }, { runId: "a", agent: "x", status: "running" }] });
     expect(state.kind === "rows" ? state.rows.length : 0).toBe(1);
   });
+
+  it("keeps an older server's lost rows as interrupted", () => {
+    const state = subagentListState({ known: true, runs: [{ runId: "a", agent: "x", status: "lost", elapsedMs: 0, startedAt: "", hasOutput: false }] });
+    expect(state.kind).toBe("rows");
+    if (state.kind !== "rows") return;
+    expect(state.rows).toHaveLength(1);
+    expect(state.rows[0]?.status).toBe("interrupted");
+    expect(state.rows[0] === undefined ? undefined : runPresentation(state.rows[0]).label).toBe("Interrupted");
+  });
 });
 
 describe("one run's presentation", () => {
@@ -42,7 +51,7 @@ describe("one run's presentation", () => {
     expect(runPresentation({ ...row, status: "done" })).toMatchObject({ label: "Done", tone: "settled" });
     expect(runPresentation({ ...row, status: "failed" })).toMatchObject({ label: "Failed", tone: "problem" });
     expect(runPresentation({ ...row, status: "stopped" })).toMatchObject({ label: "Stopped", tone: "settled" });
-    expect(runPresentation({ ...row, status: "lost" })).toMatchObject({ label: "Lost", tone: "problem" });
+    expect(runPresentation({ ...row, status: "interrupted" })).toMatchObject({ label: "Interrupted", tone: "problem" });
     expect(runPresentation({ ...row, status: "unknown" })).toMatchObject({ label: "Unknown", tone: "unknown" });
   });
 
@@ -51,7 +60,7 @@ describe("one run's presentation", () => {
   });
 
   it("does not dress a silent run as a failure", () => {
-    expect(runPresentation({ ...row, status: "lost" }).detail).toContain("went silent without an outcome");
+    expect(runPresentation({ ...row, status: "interrupted" }).detail).toContain("Stopped without a result");
   });
 });
 
