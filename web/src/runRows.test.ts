@@ -32,6 +32,15 @@ describe("the subagent list state", () => {
     const state = subagentListState({ known: true, runs: [{ nonsense: true }, { runId: "a", agent: "x", status: "running" }] });
     expect(state.kind === "rows" ? state.rows.length : 0).toBe(1);
   });
+
+  it("keeps an older server's lost rows as interrupted", () => {
+    const state = subagentListState({ known: true, runs: [{ runId: "a", agent: "x", status: "lost", elapsedMs: 0, startedAt: "", hasOutput: false }] });
+    expect(state.kind).toBe("rows");
+    if (state.kind !== "rows") return;
+    expect(state.rows).toHaveLength(1);
+    expect(state.rows[0]?.status).toBe("interrupted");
+    expect(state.rows[0] === undefined ? undefined : runPresentation(state.rows[0]).label).toBe("Interrupted");
+  });
 });
 
 describe("one run's presentation", () => {

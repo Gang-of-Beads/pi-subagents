@@ -768,4 +768,30 @@ describe("an async run's own status file", () => {
     expect(runStateRoot({ PI_CODING_AGENT_DIR: "~/agent" , HOME: "/h" }, () => "/h")).toBe("/h/agent/subagent-runs");
     expect(runStateRoot({ HOME: "/h" }, () => "/h")).toBe("/h/.pi/agent/subagent-runs");
   });
+  it("shows a run Interrupted even after the parent was notified failed", async () => {
+    const stateRoot = await mkdtemp(join(tmpdir(), "pi-web-run-state-"));
+    const previous = process.env["PI_SUBAGENTS_TEMP_ROOT"];
+    process.env["PI_SUBAGENTS_TEMP_ROOT"] = stateRoot;
+    try {
+      const dir = await sessionDir();
+      const childSessionId = "91c34f97-a9a1-4c8c-85b3-2061fe772ae2";
+      const toolRunId = "428284b1-2706-46f8-aa1b-b9efc4766fc7";
+      await writeTranscript(dir, childSessionId, [
+        { type: "session", version: 3 },
+        { type: "session_info", name: `subagent-worker-${toolRunId}-1` },
+      ]);
+      const notice = { type: "custom", customType: "subagent-notify", details: { runs: [{ runId: toolRunId, status: "failed" }] } };
+      await writeFile(join(dir, `${PARENT}.jsonl`), `${JSON.stringify(notice)}\n`, "utf8");
+      const statusDir = join(stateRoot, "async-subagent-runs", toolRunId);
+      await mkdir(statusDir, { recursive: true });
+      await writeFile(join(statusDir, "status.json"), JSON.stringify({ state: "failed", endReason: "interrupted", error: "Interrupted: runner gone\nmore" }), "utf8");
+
+      const [run] = await listSubagentRuns(dir, PARENT);
+
+      expect(run).toMatchObject({ status: "interrupted", error: "Interrupted: runner gone", toolRunId });
+    } finally {
+      if (previous === undefined) delete process.env["PI_SUBAGENTS_TEMP_ROOT"];
+      else process.env["PI_SUBAGENTS_TEMP_ROOT"] = previous;
+    }
+  });
 });

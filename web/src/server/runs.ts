@@ -599,7 +599,7 @@ async function describeRun(runsDir: string, runId: string, artifacts: Map<string
   }
   // The parent was told "failed" when the runtime settled a run whose runner died; the run's own status file says it was interrupted.
   const notifiedStatus = outcome?.status === "failed" && asyncVerdict?.status === "interrupted" ? "interrupted" : outcome?.status;
-  const status = notifiedStatus ?? artifactVerdict(artifact) ?? asyncVerdict?.status ?? runStatus(artifact, lastWriteMs, Date.parse(startedAt), now, parentActive);
+  const status = notifiedStatus ?? artifactVerdict(artifact) ?? asyncVerdict?.status ?? runStatus(lastWriteMs, Date.parse(startedAt), now, parentActive);
   const agent = artifact?.agent ?? identity?.agent ?? running?.agent ?? "subagent";
   // What the row says this run was: its own description when the tool kept one,
   // otherwise the first line of what it returned.
@@ -660,8 +660,7 @@ async function runControl(running: RunningArtifact | undefined): Promise<RunCont
 
 /**
  * This is the fallback when the parent transcript holds no notified outcome for
- * the run (only that outcome can say "stopped"). Here status comes from the
- * artifact when there is one, because that is the run's own verdict. Without it the only evidence is the transcript's mtime: a child
+ * the run (only that outcome can say "stopped"). The artifact's own verdict is checked first by artifactVerdict, so here only liveness evidence remains. Without it the only evidence is the transcript's mtime: a child
  * that has written recently is working, and one that stopped writing without
  * ever reporting was killed with its parent - saying "unknown" is honest, where
  * "running" would leave a ghost in the list forever.
@@ -672,9 +671,7 @@ async function runControl(running: RunningArtifact | undefined): Promise<RunCont
  * child done the moment it started - worse than leaving it out, because the
  * row would claim work had finished while it was still being done.
  */
-function runStatus(artifact: RunArtifact | undefined, lastWriteMs: number | undefined, startedAtMs: number, now: number, parentActive: boolean): SubagentRunInfo["status"] {
-  if (artifact?.exitCode !== undefined) return artifact.exitCode === 0 ? "done" : "failed";
-  if (artifact?.reported === true) return "done";
+function runStatus(lastWriteMs: number | undefined, startedAtMs: number, now: number, parentActive: boolean): SubagentRunInfo["status"] {
   // A just-spawned child has written nothing yet, so only the parent can say -
   // and only while the child is young enough for that to be the explanation.
   // Past the grace period the silence is the answer: it died before writing,
