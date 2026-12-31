@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On embedded Node hosts that have patched the Pi SDK's `minimatch` dependency, profile probes, project panes and local Rex panes now use the same fix instead of Pi's older bundled copy when the matching unbundled CLI is available. Explicit Pi launch commands are unchanged.
+
 ## [0.91.3] - 2026-12-11
 
 ### Fixed

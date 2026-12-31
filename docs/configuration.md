@@ -604,6 +604,8 @@ Overrides the `pi` command pi-subagents spawns for project panes and the profile
 
 Foreground children remain sessions inside the parent. Npm background children retain their Node runner and host-package peer aliases; this variable does not turn npm Pi into a binary-backed runner. See [Standalone background execution](standalone-background.md) for the official tested target.
 
+When an embedded Node host provides Pi, the model probe, project panes and local Rex panes can use the host's dependency fixes. If Pi's bundled CLI pins a version affected by [GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr) but its SDK resolves patched `minimatch` 11.x copies, these commands prefer the same package's unbundled `dist/cli.js`. They keep the declared CLI if the expected bootstrap files or dependency fix cannot be verified. This check does not validate every import in a damaged installation. This does not upgrade the host's dependencies or change an explicit binary, an explicit package root, or a direct Pi launch.
+
 ## `PI_PACKAGE_DIR`
 
 ```bash

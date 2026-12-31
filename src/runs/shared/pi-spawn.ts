@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PI_CODING_AGENT_PACKAGE_ROOT_ENV } from "../../shared/utils.ts";
+import { patchedHostCli } from "./host-cli.ts";
 
 export const PI_CODING_AGENT_PACKAGE = "@earendil-works/pi-coding-agent";
 export const PI_SUBAGENT_PI_BINARY_ENV = "PI_SUBAGENT_PI_BINARY";
@@ -108,6 +109,7 @@ interface PiSpawnCommand {
 interface PiPackageJson {
 	name?: unknown;
 	bin?: string | Record<string, string>;
+	dependencies?: { minimatch?: unknown };
 }
 
 function isNodeScriptPath(filePath: string): boolean {
@@ -153,7 +155,7 @@ function readPiPackageJson(
 
 type PiPackageSelection =
 	| { root: string; cliScript: string }
-	| { root: string; packageJson: PiPackageJson; authoritative: boolean };
+	| { root: string; packageJson: PiPackageJson; source: "selected" | "host" | "extension" };
 
 /** Preserve direct JS launches; extensionless .bin/pi launchers must honor explicit roots first. */
 function selectPiPackage(deps: PiSpawnDeps): PiPackageSelection | undefined {
@@ -176,11 +178,14 @@ function selectPiPackage(deps: PiSpawnDeps): PiPackageSelection | undefined {
 		}
 	}
 
-	const root = (deps.piPackageRoot?.trim() || undefined)
+	const selected = (deps.piPackageRoot?.trim() || undefined)
 		?? (env[PI_CODING_AGENT_PACKAGE_ROOT_ENV]?.trim() || undefined)
-		?? resolvePiPackageRoot(argv1)
-		?? resolveHostDependencyPiPackageRoot(argv1);
-	if (root) return { root, packageJson: readPiPackageJson(path.join(root, "package.json"), deps.readFileSync), authoritative: true };
+		?? resolvePiPackageRoot(argv1);
+	const root = selected ?? resolveHostDependencyPiPackageRoot(argv1);
+	if (root) {
+		const source = !selected && argv1 && isNodeScriptPath(argv1) ? "host" : "selected";
+		return { root, packageJson: readPiPackageJson(path.join(root, "package.json"), deps.readFileSync), source };
+	}
 
 	// Only extension-relative discovery is best-effort, for both SDK and CLI consumers.
 	const packageJsonCandidates: Array<() => string | undefined> = [];
@@ -195,7 +200,7 @@ function selectPiPackage(deps: PiSpawnDeps): PiPackageSelection | undefined {
 		try {
 			const packageJsonPath = candidatePackageJson();
 			if (!packageJsonPath) continue;
-			return { root: path.dirname(packageJsonPath), packageJson: readPiPackageJson(packageJsonPath, deps.readFileSync), authoritative: false };
+			return { root: path.dirname(packageJsonPath), packageJson: readPiPackageJson(packageJsonPath, deps.readFileSync), source: "extension" };
 		} catch {
 			// No authoritative host root was found; keep probing the extension install.
 		}
@@ -210,8 +215,11 @@ export function resolvePiCliScript(deps: PiSpawnDeps = {}): string | undefined {
 	const binField = selection.packageJson.bin;
 	const binPath = typeof binField === "string" ? binField : (binField?.pi ?? Object.values(binField ?? {})[0]);
 	const cli = binPath ? path.resolve(selection.root, binPath) : undefined;
-	if (cli && isRunnableNodeScript(cli, deps.existsSync ?? fs.existsSync)) return cli;
-	if (selection.authoritative) throw new Error(`Selected Pi package at ${selection.root} has no runnable CLI script`);
+	if (cli && isRunnableNodeScript(cli, deps.existsSync ?? fs.existsSync)) {
+		if (selection.source !== "host" || (deps.bunVersion ?? process.versions.bun)) return cli;
+		return patchedHostCli(selection.root, cli, selection.packageJson.dependencies?.minimatch) ?? cli;
+	}
+	if (selection.source !== "extension") throw new Error(`Selected Pi package at ${selection.root} has no runnable CLI script`);
 	return undefined;
 }
 
