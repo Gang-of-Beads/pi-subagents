@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.91.4] - 2027-01-01
+
 ### Fixed
 
 - Subagents wait for selected built-in MCP tools to connect on Pi versions that defer tool discovery until a script runs. This does not enable codemode or start a model request.
