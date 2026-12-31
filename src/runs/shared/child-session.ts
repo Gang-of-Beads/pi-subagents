@@ -296,6 +296,9 @@ function applyProcessEnv(values: Record<string, string | undefined> | undefined)
  * allowlist. The `builtin` entry loads
  * through the explicit `builtin:mcp` path even with `noExtensions`, and `replaceable` lets an
  * ambient MCP extension that registers `/mcp` replace it, as in the parent.
+ *
+ * Newer codemode waits lazily inside scripts, so its normal reach is empty. Only the MCP
+ * startup hook sees the selected reach, without executing a script or granting codemode.
  */
 function selectedBuiltinMcpExtension(pi: PiCodingAgentModule, selections: ReadonlyArray<{ name: string; selector: string }>, readinessTool: () => ToolDefinition | undefined): ChildHookExtension & { builtin: true; replaceable: true; waitForTools(signal: AbortSignal, loadError: () => string | undefined): Promise<void> } {
 	// Pi 0.99 export; the pinned SDK types predate it.
@@ -321,9 +324,10 @@ function selectedBuiltinMcpExtension(pi: PiCodingAgentModule, selections: Readon
 		const toolCallHandlers: ToolCallHandler[] = [];
 		await mcp(new Proxy(api, {
 			get(target, prop) {
-				// The allowlist can omit codemode. Only MCP's startup hook sees its
-				// host-owned metadata; the session's tool set and permissions do not change.
-				if (prop === "getAllTools") return () => checkingStartup && readinessTool() ? [readinessTool()!] : target.getAllTools();
+				if (prop === "getAllTools") return () => {
+					const tool = checkingStartup && readinessTool();
+					return tool ? [{ ...tool, reachesTools: () => [...selectors.keys()] }] : target.getAllTools();
+				};
 				if (prop === "registerTool") {
 					return (tool: Parameters<ExtensionAPI["registerTool"]>[0] & { exposure?: string }) =>
 						target.registerTool({ ...tool, exposure: granted(tool) ? "direct" : "hidden" } as typeof tool);

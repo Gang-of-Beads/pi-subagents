@@ -137,6 +137,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
+        pi-version: ["1.2.0", "1.12.0"]
       fail-fast: false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -147,7 +148,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - name: Install native Pi SDK
-        run: npm install --prefix "${{ runner.temp }}/native-host" --no-package-lock --ignore-scripts @earendil-works/pi-coding-agent@1.2.0
+        run: npm install --prefix "${{ runner.temp }}/native-host" --no-package-lock --ignore-scripts @earendil-works/pi-coding-agent@${{ matrix.pi-version }}
       - name: Native MCP connection readiness and cancellation
         env:
           PI_SUBAGENTS_NATIVE_PI_ROOT: ${{ runner.temp }}/native-host/node_modules/@earendil-works/pi-coding-agent
