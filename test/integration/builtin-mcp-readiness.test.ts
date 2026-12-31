@@ -33,6 +33,8 @@ rl.on("line", (line) => {
   if (message.method === "initialize") {
     if (mode === "fail") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "controlled startup failure" } }) + "\\n");
     else setTimeout(() => { record("initialized"); reply(message.id, { protocolVersion: message.params.protocolVersion, serverInfo: { name: "readiness-fixture", version: "1" }, capabilities: { tools: {} } }); }, Number(delay));
+  } else if (message.method === "server/discover") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } }) + "\\n");
   } else if (message.method === "tools/list") reply(message.id, { tools });
   else if (message.method === "tools/call") reply(message.id, { content: [{ type: "text", text: "CALLED_" + message.params.name }] });
 });
