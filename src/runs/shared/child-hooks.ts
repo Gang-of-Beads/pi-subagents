@@ -9,6 +9,7 @@ import type { ChildToolDiagnostic } from "./tool-availability.ts";
 import type { ChildHookExtension, ChildSessionLaunch } from "./child-session.ts";
 import type { ChildTranscriptWriter } from "../../shared/child-transcript.ts";
 import { projectRuntimeAcknowledgedExtensions } from "./runtime-acknowledged-extensions.ts";
+import { spaceThresholdSummaries } from "./summary-response-limit.ts";
 
 type OwnedCapture = Required<Pick<ChildRuntimeConfig, "toolDiagnostic" | "runtimeAcknowledgements">>;
 type PromptProof = { config: ChildRuntimeConfig; snapshot: string; factories?: ChildHookExtension["factory"][]; observeNext?: ReadonlyDrainObservation; observation?: ReadonlyDrainObservation; capture?: OwnedCapture; reporting?: { launch: ChildSessionLaunch; callback: ChildSessionLaunch["onExtensionError"] } };
@@ -114,7 +115,7 @@ export function captureReadonlyChildDrain(hooks: ChildHookExtension[]): (() => b
 /**
  * The child-side hooks pi-subagents installs in every child, keyed off the
  * launch config. The registrations live in `subagent-prompt-runtime.ts`,
- * `fast-mode-extension.ts`, and `fanout-child.ts`.
+ * `summary-response-limit.ts`, `fast-mode-extension.ts`, and `fanout-child.ts`.
  */
 export function createChildHooks(config: ChildRuntimeConfig): ChildHookExtension[] {
 	return childHooks(config);
@@ -163,6 +164,7 @@ function childHooks(config: ChildRuntimeConfig, capture?: OwnedCapture, holdFina
 			// validator before the model can call it.
 			if (runtime.structuredOutput) return structuredOutputValidatorReady();
 		} },
+		{ name: "pi-subagents:summary-limit", factory: spaceThresholdSummaries },
 	];
 	if (config.fast) hooks.push({ name: "pi-subagents:fast-mode", factory: (pi) => registerSubagentFastModeExtension(pi) });
 	if (config.fanoutChild) hooks.push({ name: "pi-subagents:fanout-child", factory: (pi) => registerFanoutChildSubagentExtension(pi, runtime) });

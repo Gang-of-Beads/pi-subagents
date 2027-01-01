@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A child whose compaction runs into OpenAI's 15-minute response limit fails that summary once instead of sending its whole history up to four times, which held its parent for an hour, and works on: the next summary waits until half of the room that was left is used, where Pi tried again before every further step. Other dropped summaries are still retried.
+
 ## [0.91.4] - 2027-01-01
 
 ### Fixed

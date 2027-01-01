@@ -21,6 +21,7 @@ import { getAgentDir, PI_CODING_AGENT_PACKAGE_ROOT_ENV } from "../../shared/util
 import { resolvePackageSubpath } from "../background/runner-aliases.ts";
 import { PI_CODING_AGENT_PACKAGE, resolveHostPiPackageRoot } from "./pi-spawn.ts";
 import type { ChildRuntimeConfig } from "./child-runtime-config.ts";
+import { endSummariesAtResponseLimit } from "./summary-response-limit.ts";
 import { createRequiredChildExtensionIdentity, type RequiredChildExtensionSnapshot } from "../../shared/required-child-extensions.ts";
 import type { PlacementMachineReference, HerdrRemoteGitStatus } from "../../shared/types.ts";
 
@@ -483,8 +484,13 @@ export function createDefaultChildSessionFactory(options: DefaultChildSessionFac
 	/** Per-parent disposal epochs: a child's launch aborts only when its own parent's scope (or the whole process) was disposed while it started. */
 	const parentDisposals = new Map<string | undefined, number>();
 	const parentDisposalEpoch = (parent: string | undefined) => parentDisposals.get(parent) ?? 0;
+	const createRuntime = async (pi: PiCodingAgentModule) => {
+		const created = await pi.ModelRuntime.create();
+		endSummariesAtResponseLimit(created);
+		return created;
+	};
 	const sharedRuntime = async (pi: PiCodingAgentModule) => {
-		runtime ??= pi.ModelRuntime.create().catch((error: unknown) => {
+		runtime ??= createRuntime(pi).catch((error: unknown) => {
 			runtime = undefined;
 			throw error;
 		});
@@ -514,7 +520,7 @@ export function createDefaultChildSessionFactory(options: DefaultChildSessionFac
 			let readinessTool: ToolDefinition | undefined;
 			const builtinMcp = builtinMcpTools.length ? selectedBuiltinMcpExtension(pi, builtinMcpTools, () => readinessTool) : undefined;
 			const modelRuntime = launch.parentProviderRegistry
-				? await pi.ModelRuntime.create()
+				? await createRuntime(pi)
 				: await sharedRuntime(pi);
 			const agentDir = getAgentDir();
 			const commands = launch.runtime.runId && launch.runtime.agent && launch.runtime.childIndex !== undefined
